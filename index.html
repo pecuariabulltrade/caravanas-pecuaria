@@ -1333,5 +1333,7 @@ function modal(html){ $('modalBox').innerHTML=html; $('modal').classList.add('on
 function cerrarModal(){ $('modal').classList.remove('on'); }
 $('modal').onclick=e=>{ if(e.target.id==='modal') cerrarModal(); };
 </script>
+<!-- Módulo Guías SIGSA (pestaña propia; ver guias.js y supabase/patch_2026-12-09_guias_sigsa.sql) -->
+<script src="guias.js"></script>
 </body>
 </html>
