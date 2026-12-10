@@ -6,8 +6,8 @@ Aviso en la PC (y en el celular) de los pedidos de guía del portal (pestaña Gu
 Cada AVISO_SEG segundos (30):
   1. Pedido nuevo (estado "pendiente"): suena, aparece un cartel arriba de todo con el resumen y llega un push al
      celular (app ntfy). Botones del cartel:
-       - "Cargar con Claude": copia al portapapeles el pedido para Claude y abre el proyecto de Claude
-         (AVISO_CLAUDE_URL). Ahí se pega (Ctrl+V) y se manda: el skill sigsa-guias lo carga en el Chrome de esta PC.
+       - "Cargar con Claude": copia al portapapeles el pedido para Claude y abre SIEMPRE el mismo chat
+         del proyecto de Claude (AVISO_CLAUDE_URL), así no se llena de chats nuevos. Ahí se pega (Ctrl+V) y se manda: el skill sigsa-guias lo carga en el Chrome de esta PC.
        - "Ver en el portal", "Copiar pedido", "Más tarde" (si sigue pendiente vuelve a avisar a los AVISO_RECORDAR_MIN).
   2. Resultado: cuando un pedido pasa a "emitida" o "frenada" (lo registra el skill o una persona en el portal),
      otro cartel + push con el DT-e, o con el motivo y las caravanas que no anduvieron.
@@ -75,7 +75,8 @@ RECORDAR_MIN = int(os.environ.get("AVISO_RECORDAR_MIN", "20"))
 SONIDO = os.environ.get("AVISO_SONIDO", "1") != "0"
 PORTAL = "https://pecuariabulltrade.github.io/caravanas-pecuaria/"
 CLAUDE_URL = os.environ.get("AVISO_CLAUDE_URL", "").strip() or \
-    "https://claude.ai/code/project/chan_01MTyvPSxKjr1Si3CZacMF5Q"   # proyecto "caravanas pecuaria bulltrade"
+    ("https://claude.ai/code/project/chan_01MTyvPSxKjr1Si3CZacMF5Q"
+     "?thread=cmsg_01MTyvPSxKjr1Si3CZacMF5QRYd2U2LKEGJHk5RRUidQZp")   # siempre el mismo chat del proyecto (no uno nuevo)
 GUIAS_DIR = Path(os.environ.get("AVISO_GUIAS_DIR", "").strip() or (Path.home() / "Documents" / "guias"))
 CERRAR_GUARDAR_SEG = int(os.environ.get("AVISO_CERRAR_GUARDAR_SEG", "120"))
 NTFY_SERVER = os.environ.get("AVISO_NTFY_SERVER", "https://ntfy.sh").rstrip("/")
@@ -409,14 +410,14 @@ class Aviso:
             log.info("Pedido #%s: abierto el proyecto de Claude (texto en el portapapeles)", p["id"])
 
         self._ventana(("p", p["id"]), f"Pedido de guía #{p['id']}", "Se pidió una guía", resumen(p)
-                      + "\n\n\"Cargar con Claude\" copia el pedido y abre el proyecto: pegalo (Ctrl+V) y mandalo.",
+                      + "\n\n\"Cargar con Claude\" copia el pedido y abre el chat de guías: pegalo (Ctrl+V) y mandalo.",
                       "#fff7e0", [("Cargar con Claude", claude, True),
                                   ("Ver en el portal", lambda: webbrowser.open(PORTAL), False),
                                   ("Copiar pedido", lambda: self.copiar(texto), False)])
         if celular:
             push(f"Pedido de guía #{p['id']}",
                  f"{p.get('motivo')} · {_animales(p)} · carga {_fecha(p.get('fecha_carga'))}. "
-                 "Tocá para abrir el proyecto en Claude.")
+                 "Tocá para abrir el chat de guías en Claude.")
 
     def cartel_resultado(self, p):
         ok = p["estado"] == "emitida"
