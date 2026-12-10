@@ -16,3 +16,4 @@ sync/sync_wincampo.py
 tools/explorar_wincampo*.py
 tools/EXPLORAR_WINCAMPO*.bat
 docs/api_wincampo.md
+sync/guias_aviso_estado.json
