@@ -35,6 +35,9 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .gform{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
 .gform textarea{min-height:140px;font-family:ui-monospace,Consolas,monospace}
 .gres{background:var(--amber-l);border-radius:6px;padding:10px;margin-top:8px}
+.grech{background:var(--red-l);border-radius:6px;padding:10px;margin-top:8px}
+.grech .gcar{background:#fff;color:var(--red);font-weight:700}
+.garch{display:flex;flex-wrap:wrap;gap:6px}
 </style>`);
 
 // ---------- pestaña y sección ----------
@@ -301,23 +304,34 @@ function pintarPedidos(){
       ${dd('Fecha de vencimiento', fmtF(p.fecha_vencimiento))}
       ${dd('Transporte', p.transporte)}
       ${dd(`Precintos (${(p.precintos||[]).length})`, (p.precintos||[]).length ? p.precintos.join('\n') : 'Sin precintos')}
-      <dt>Caravanas (${(p.caravanas||[]).length})</dt><dd>${(p.caravanas||[]).length?`<details class="gdet" ${G.abiertas?'open':''}><summary>Ver las ${p.caravanas.length} caravanas</summary><div class="gcar">${esc(p.caravanas.join('\n'))}</div></details>`:'Sin caravanas (sin TRI)'}</dd>
+      <dt>Caravanas (${(p.caravanas||[]).length})</dt><dd>${(p.caravanas||[]).length?`<details class="gdet" ${G.abiertas?'open':''}><summary>Ver las ${p.caravanas.length} caravanas</summary><div class="gcar">${esc(p.caravanas.map(c=>(p.caravanas_rechazadas||[]).includes(c)?c+'   ✗ NO ANDUVO':c).join('\n'))}</div></details>`:'Sin caravanas (sin TRI)'}</dd>
       ${dd('Observaciones', p.observaciones)}
       ${dd('Predespacho', p.predespacho)}
       ${dd('DT-e', p.dte)}
       ${dd('Guía provincial', p.guia_provincial)}
       ${dd('Nota del resultado', p.nota_resultado)}
+      ${p.cuit_sigsa?dd('CUIT con que se emitió', p.cuit_sigsa):''}
+      <dt>PDF (${(p.archivos||[]).length})</dt><dd>${(p.archivos||[]).length?`<span class="garch">${p.archivos.map((a,i)=>`<button class="b s" data-pdf="${p.id}" data-i="${i}">Descargar ${esc(a.nombre)}</button>`).join('')}</span>`:'—'}</dd>
       ${p.tomado_por?dd('Tomado por', `${p.tomado_por} el ${fmtTs(p.tomado_en)}`):''}
       ${p.resultado_por?dd('Resultado cargado por', `${p.resultado_por} el ${fmtTs(p.resultado_en)}`):''}
       ${p.anulado_por?dd('Anulado por', `${p.anulado_por} el ${fmtTs(p.anulado_en)}`):''}
     </dl>
-    ${p.estado==='pendiente'?`<div class="row"><button class="b p" data-tomar="${p.id}">Tomar pedido</button><button class="b d" data-anular="${p.id}">Anular</button></div>`:''}
+    ${(p.caravanas_rechazadas||[]).length?`<div class="grech"><b>Caravanas que no anduvieron en SIGSA (${p.caravanas_rechazadas.length}): hay que cambiarlas</b>
+      <div class="gcar">${esc(p.caravanas_rechazadas.join('\n'))}</div>
+      ${['frenada','pendiente'].includes(p.estado)?`<label class="f">Caravanas corregidas (la lista completa, una por renglón; las rechazadas ya están sacadas)
+        <textarea data-corr="${p.id}" style="width:100%;min-height:120px;font-family:ui-monospace,Consolas,monospace">${esc((p.caravanas||[]).filter(c=>!p.caravanas_rechazadas.includes(c)).join('\n'))}</textarea></label>
+      <button class="b p" data-corregir="${p.id}">Guardar caravanas y volver a pendiente</button>`:''}</div>`:''}
+    <div class="row">
+      ${p.estado==='pendiente'?`<button class="b p" data-tomar="${p.id}">Tomar pedido</button><button class="b d" data-anular="${p.id}">Anular</button>`:''}
+      <button class="b d s" data-eliminar="${p.id}" style="margin-left:auto">Eliminar pedido</button>
+    </div>
     ${p.estado==='en_carga'?`<div class="gres"><b>Registrar resultado</b><div class="row" style="margin-top:6px">
       <label class="f">Predespacho <input data-r="predespacho" value="${esc(p.predespacho||'')}"></label>
       <label class="f">DT-e <input data-r="dte" value="${esc(p.dte||'')}"></label>
       <label class="f">Guía provincial <input data-r="guia_provincial" value="${esc(p.guia_provincial||'')}"></label>
       <label class="f" style="flex:1;min-width:240px">Nota <input data-r="nota_resultado" value="${esc(p.nota_resultado||'')}"></label>
       <label class="f">Estado final <select data-r="estado"><option value="emitida">Emitida</option><option value="frenada">Frenada</option></select></label>
+      <label class="f" style="flex-basis:100%">Caravanas que no anduvieron (si SIGSA rechazó alguna; una por renglón) <textarea data-r="caravanas_rechazadas" style="width:100%;min-height:60px;font-family:ui-monospace,Consolas,monospace">${esc((p.caravanas_rechazadas||[]).join('\n'))}</textarea></label>
       <button class="b p" data-resultado="${p.id}">Guardar resultado</button></div></div>`:''}
   </div>`).join('') : '<div class="card muted">No hay pedidos con ese filtro.</div>';
 }
@@ -345,7 +359,29 @@ $('gLista').onclick = async e=>{
       const est=v('estado');
       if(est==='emitida' && !v('dte')) throw new Error('Para marcar la guía como emitida cargá el N° de DT-e');
       if(est==='frenada' && !v('nota_resultado')) throw new Error('Para marcar la guía como frenada contá el motivo en la nota');
-      await cambiarEstado(id,'en_carga',{estado:est,predespacho:v('predespacho')||null,dte:v('dte')||null,guia_provincial:v('guia_provincial')||null,nota_resultado:v('nota_resultado')||null,resultado_por:USER,resultado_en:ahora},`Pedido #${id}: ${G_EST[est].toLowerCase()}`); }
+      const rech=lineas(v('caravanas_rechazadas'));
+      const p=G.pedidos.find(x=>x.id===id), ajenas=rech.filter(c=>!(p?.caravanas||[]).includes(c.toUpperCase()));
+      if(ajenas.length) throw new Error('Estas caravanas no están en el pedido: '+ajenas.join(', '));
+      await cambiarEstado(id,'en_carga',{estado:est,predespacho:v('predespacho')||null,dte:v('dte')||null,guia_provincial:v('guia_provincial')||null,nota_resultado:v('nota_resultado')||null,caravanas_rechazadas:rech,resultado_por:USER,resultado_en:ahora},`Pedido #${id}: ${G_EST[est].toLowerCase()}`); }
+    else if(b.dataset.corregir){ const id=+b.dataset.corregir, p=G.pedidos.find(x=>x.id===id);
+      const nuevas=lineas(document.querySelector(`[data-corr="${id}"]`).value).map(c=>c.toUpperCase());
+      const siguen=nuevas.filter(c=>p.caravanas_rechazadas.includes(c));
+      if(siguen.length) throw new Error('Todavía están las que no anduvieron: '+siguen.join(', '));
+      if(nuevas.length!==p.total) throw new Error(`Hay ${nuevas.length} caravanas y el pedido es de ${p.total} animales: tienen que coincidir`);
+      const nota=`${ahora.slice(0,10)}: ${USER} cambió ${p.caravanas_rechazadas.length} caravana(s) que no anduvieron (${p.caravanas_rechazadas.join(', ')})`;
+      await cambiarEstado(id,p.estado,{caravanas:nuevas,caravanas_rechazadas:[],estado:'pendiente',tomado_por:null,tomado_en:null,
+        resultado_por:null,resultado_en:null,observaciones:[p.observaciones,nota].filter(Boolean).join('\n')},`Pedido #${id} corregido: vuelve a pendiente`); }
+    else if(b.dataset.pdf){ const p=G.pedidos.find(x=>x.id===+b.dataset.pdf), a=p.archivos[+b.dataset.i];
+      const {data,error}=await sb.storage.from('guias-pdf').createSignedUrl(a.ruta, 300, {download:a.nombre});
+      if(error) throw new Error('No se pudo bajar el PDF: '+error.message);
+      location.href=data.signedUrl; }
+    else if(b.dataset.eliminar){ const id=+b.dataset.eliminar, p=G.pedidos.find(x=>x.id===id);
+      if(!b.dataset.confirmado){ b.dataset.confirmado='1'; b.textContent=`Confirmar: eliminar el pedido #${id} para siempre`; return; }
+      const rutas=(p?.archivos||[]).map(a=>a.ruta);
+      if(rutas.length){ const {error}=await sb.storage.from('guias-pdf').remove(rutas); if(error) throw new Error('No se pudieron borrar los PDF: '+error.message); }
+      const {data,error}=await sb.from('guias_pedidos').delete().eq('id',id).select('id');
+      if(error) throw new Error(error.message);
+      toast(data?.length?`Pedido #${id} eliminado`:'El pedido ya no estaba'); await cargarPedidos(); }
   }catch(err){ toast(err.message,5000); }
 };
 })();
