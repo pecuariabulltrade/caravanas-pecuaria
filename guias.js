@@ -79,7 +79,8 @@ $('main').insertAdjacentHTML('beforeend', `
       <button class="b s" id="gAddCat">+ Agregar categoría</button>
       <span style="margin-left:12px">Total: <b id="gTotal">0</b> animales</span>
       <div class="gform" style="margin-top:12px">
-        <label class="f">Caravanas (pegar desde Excel, una por renglón) <span class="muted" id="gHintCar"></span><textarea id="gCaravanas" placeholder="032…"></textarea><span class="muted" id="gCarInfo"></span></label>
+        <div><label class="f">Traer las caravanas de una baja ya guardada <select id="gBaja"><option value="">Elegí una baja…</option></select></label><span class="muted" id="gBajaInfo"></span>
+        <label class="f" style="margin-top:8px">Caravanas (pegar desde Excel, una por renglón) <span class="muted" id="gHintCar"></span><textarea id="gCaravanas" placeholder="032…" style="width:100%"></textarea><span class="muted" id="gCarInfo"></span></label></div>
         <label class="f">Precintos (uno por renglón o separados por coma) <span class="muted" id="gHintPre"></span><textarea id="gPrecintos"></textarea><span class="muted" id="gPreInfo"></span></label>
         <label class="f">Observaciones <textarea id="gObs" style="font-family:inherit"></textarea></label>
       </div>
@@ -167,7 +168,29 @@ function confirmar(texto){
 const lineas = t => (t||'').split(/[\s,;]+/).map(s=>s.trim().toUpperCase()).filter(Boolean);
 const repetidos = a => [...new Set(a.filter((x,i)=>a.indexOf(x)!==i))];
 function opciones(arr, pk, vacio){ return (vacio?`<option value="">${vacio}</option>`:'') + arr.map(x=>`<option value="${esc(x[pk])}">${esc(x[pk])} — ${esc(x.nombre)}</option>`).join(''); }
+// Bajas ya guardadas en el padrón (pestaña Altas y bajas), del establecimiento con el que se está trabajando. Solo lectura.
+async function cargarBajas(){
+  const sel=$('gBaja'), v=sel.value;
+  const {data,error}=await sb.from('v_movimientos_dte').select('dte,fecha_desde,fecha_hasta,caravanas,propietarios,categorias,origen_destino').eq('establecimiento',EST).eq('tipo','baja').order('fecha_hasta',{ascending:false}).limit(300);
+  if(error){ $('gBajaInfo').textContent='No se pudieron leer las bajas: '+error.message; return; }
+  G.bajas=data||[];
+  sel.innerHTML=`<option value="">${G.bajas.length?`Elegí una baja de ${esc(estNombre())}…`:`No hay bajas guardadas en ${esc(estNombre())}`}</option>`+G.bajas.map((b,i)=>`<option value="${i}">DTE ${esc(b.dte||'(sin DTE)')} · ${fmtF(b.fecha_hasta)} · ${b.caravanas} caravanas · ${esc(b.propietarios||'')} · ${esc(b.categorias||'')}${b.origen_destino?' · '+esc(b.origen_destino):''}</option>`).join('');
+  if(v && G.bajas[v]) sel.value=v;
+}
+$('gBaja').onchange=async ()=>{
+  const b=G.bajas?.[$('gBaja').value]; if(!b) return;
+  try{
+    let q=sb.from('caravanas').select('numero').eq('establecimiento',EST).eq('estado','baja').order('numero');
+    q = b.dte ? q.eq('dte_baja',b.dte) : q.is('dte_baja',null);
+    const rows=await all(q), nums=rows.map(r=>r.numero);
+    const habia=lineas($('gCaravanas').value).length;
+    $('gCaravanas').value=nums.join('\n');
+    $('gBajaInfo').textContent=`${nums.length} caravanas de la baja DTE ${b.dte||'(sin DTE)'} (${b.categorias||'sin categoría'} en el padrón)${habia?`; reemplazaron las ${habia} que había`:''}. Cargá las categorías y cantidades de la guía arriba.`;
+    actualizarForm();
+  }catch(e){ toast(e.message,5000); }
+};
 function prepararNuevo(){
+  cargarBajas();
   const keep = id => $(id).value;
   const [o,d,c] = [keep('gOrigen'),keep('gDestino'),keep('gConsig')];
   $('gOrigen').innerHTML = G.renspa.length ? opciones(G.renspa,'codigo','Elegí el RENSPA…') : '<option value="">(cargá RENSPA en Datos guardados)</option>';
