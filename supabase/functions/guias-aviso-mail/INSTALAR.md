@@ -27,5 +27,11 @@ En el SQL Editor: `select guias_aviso_mail_probar();`. Llega un mail con asunto 
 
 Si no llega: `select status_code, content from net._http_response order by id desc limit 5;` muestra lo que contestó la función.
 
+## Mail con los PDF de la guía (agregado 11/12/2026)
+Cuando se cargan PDF desde el portal ("Registrar resultado" o "Agregar PDF"), sale otro mail con los PDF adjuntos,
+asunto **Guía Pecuaria, pedido #N · DT-e … · PDF**, a la misma casilla (`AVISO_MAIL_PARA`).
+Instalación: correr `supabase/patch_2026-12-11_guias_pdf_mail.sql` y volver a hacer **Deploy** de `index.ts`.
+No hace falta ningún secreto nuevo. Los PDF que sube el aviso de la PC no mandan este mail.
+
 ## Apagar
 `update guias_aviso_mail_config set activo = false;` (se vuelve a prender con `true`).
