@@ -1,8 +1,11 @@
 // ============================================================
 // guias-aviso-mail — Caravanas Pecuaria
-// Manda un mail por cada pedido de guía nuevo (tabla guias_pedidos, pestaña Guías SIGSA).
+// Manda un mail por cada pedido de guía nuevo (tabla guias_pedidos, pestaña Guías SIGSA)
+// y otro con los PDF de la guía adjuntos cuando se cargan desde el portal (función guias_adjuntar).
 // Con ese mail Claude te consulta en el chat (celular o PC) si genera la guía. No necesita la PC prendida.
-// Lo llama el trigger de supabase/patch_2026-12-11_guias_mail.sql. Instalación: INSTALAR.md (en esta carpeta).
+// Lo llaman el trigger de supabase/patch_2026-12-11_guias_mail.sql y guias_adjuntar
+// (supabase/patch_2026-12-11_guias_pdf_mail.sql). Instalación: INSTALAR.md (en esta carpeta).
+// Para bajar los PDF usa SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY, que Supabase ya le da a toda función.
 //
 // Secretos (Supabase › Edge Functions › Secrets):
 //   RESEND_API_KEY     clave de la cuenta de Resend que manda el mail
@@ -76,6 +79,44 @@ function armarMail(p: Pedido, prueba: boolean) {
   return { asunto, texto };
 }
 
+type Pdf = { nombre: string; ruta: string };
+
+// Mail con los PDF de la guía
+function armarMailPdf(p: Pedido, pdfs: Pdf[]) {
+  const asunto = `Guía Pecuaria, pedido #${p.id}${p.dte ? ` · DT-e ${p.dte}` : ""} · PDF`;
+  const texto = [
+    `Van adjuntos los PDF del pedido de guía #${p.id} de Caravanas Pecuaria.`, "",
+    `DT-e: ${p.dte || "—"}`,
+    `Predespacho: ${p.predespacho || "—"}`,
+    `Guía provincial: ${p.guia_provincial || "—"}`,
+    `Motivo: ${p.motivo}`,
+    `Origen: ${p.origen_codigo} — ${p.origen_nombre ?? ""}`,
+    `Destino: ${p.destino_codigo} — ${p.destino_nombre ?? ""}`,
+    `Animales: ${animales(p.animales)} (total ${p.total})`,
+    `Fecha de carga: ${fecha(p.fecha_carga)} · Vencimiento: ${fecha(p.fecha_vencimiento)}`,
+    `Nota: ${p.nota_resultado || "—"}`, "",
+    "Adjuntos:", ...pdfs.map((f) => `- ${f.nombre}`), "",
+    `También quedaron en el pedido: ${PORTAL}`,
+  ].join("\n");
+  return { asunto, texto };
+}
+
+function base64(b: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+  return btoa(s);
+}
+
+async function bajarPdf(f: Pdf) {
+  const clave = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const ruta = String(f.ruta).split("/").map(encodeURIComponent).join("/");
+  const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/storage/v1/object/guias-pdf/${ruta}`, {
+    headers: { Authorization: `Bearer ${clave}`, apikey: clave },
+  });
+  if (!r.ok) throw new Error(`No se pudo bajar ${f.nombre} (${r.status})`);
+  return { filename: String(f.nombre), content: base64(new Uint8Array(await r.arrayBuffer())) };
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response("Solo POST", { status: 405 });
 
@@ -90,25 +131,33 @@ Deno.serve(async (req) => {
   const prueba = body?.prueba === true;
   const p = (prueba ? ejemplo() : body?.record) as Pedido | undefined;
   if (!p || p.id === undefined || p.id === null) return new Response("Falta el pedido", { status: 400 });
-  if (!prueba && body?.type && body.type !== "INSERT") return new Response("Solo pedidos nuevos", { status: 200 });
+  const esPdf = !prueba && body?.type === "PDF";
+  if (!prueba && !esPdf && body?.type && body.type !== "INSERT") return new Response("Solo pedidos nuevos", { status: 200 });
 
   const key = Deno.env.get("RESEND_API_KEY");
   const para = (Deno.env.get("AVISO_MAIL_PARA") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   if (!key || !para.length) return new Response("Faltan RESEND_API_KEY o AVISO_MAIL_PARA", { status: 500 });
   const de = Deno.env.get("AVISO_MAIL_DE") || "Caravanas Pecuaria <onboarding@resend.dev>";
 
-  const { asunto, texto } = armarMail(p, prueba);
+  const pdfs = (esPdf && Array.isArray(body.pdfs) ? body.pdfs : []) as Pdf[];
+  if (esPdf && !pdfs.length) return new Response("Faltan los PDF", { status: 400 });
+  const { asunto, texto } = esPdf ? armarMailPdf(p, pdfs) : armarMail(p, prueba);
+  let adjuntos: { filename: string; content: string }[] = [];
+  try { adjuntos = await Promise.all(pdfs.map(bajarPdf)); } catch (e) {
+    console.error(e);
+    return new Response("No se pudieron leer los PDF", { status: 502 });
+  }
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: de, to: para, subject: asunto, text: texto }),
+    body: JSON.stringify({ from: de, to: para, subject: asunto, text: texto, ...(adjuntos.length ? { attachments: adjuntos } : {}) }),
   });
   const detalle = await r.text();
   if (!r.ok) {
     console.error("Resend rechazó el mail", r.status, detalle);
     return new Response(`No se pudo mandar el mail (${r.status})`, { status: 502 });
   }
-  return new Response(JSON.stringify({ ok: true, pedido: p.id, prueba }), {
+  return new Response(JSON.stringify({ ok: true, pedido: p.id, prueba, adjuntos: adjuntos.length }), {
     headers: { "Content-Type": "application/json" },
   });
 });

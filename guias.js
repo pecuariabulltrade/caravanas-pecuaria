@@ -38,6 +38,7 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .grech{background:var(--red-l);border-radius:6px;padding:10px;margin-top:8px}
 .grech .gcar{background:#fff;color:var(--red);font-weight:700}
 .garch{display:flex;flex-wrap:wrap;gap:6px}
+.garca{margin-top:6px;font-size:13px;color:var(--grey)}
 </style>`);
 
 // ---------- pestaña y sección ----------
@@ -278,6 +279,7 @@ async function cargarPedidos(){
   let q=sb.from('guias_pedidos').select('*').order('creado',{ascending:false});
   if($('gFiltro').value) q=q.eq('estado',$('gFiltro').value);
   try{ G.pedidos=await all(q); }catch(e){ return toast(e.message,5000); }
+  await arcaLeer(G.pedidos.filter(p=>['pendiente','en_carga'].includes(p.estado)).map(p=>p.id));
   pintarPedidos(); contarGuias();
 }
 const si = v => v ? 'Sí' : 'No';
@@ -332,7 +334,14 @@ function pintarPedidos(){
       <label class="f" style="flex:1;min-width:240px">Nota <input data-r="nota_resultado" value="${esc(p.nota_resultado||'')}"></label>
       <label class="f">Estado final <select data-r="estado"><option value="emitida">Emitida</option><option value="frenada">Frenada</option></select></label>
       <label class="f" style="flex-basis:100%">Caravanas que no anduvieron (si SIGSA rechazó alguna; una por renglón) <textarea data-r="caravanas_rechazadas" style="width:100%;min-height:60px;font-family:ui-monospace,Consolas,monospace">${esc((p.caravanas_rechazadas||[]).join('\n'))}</textarea></label>
+      <label class="f" style="flex-basis:100%">PDF de la guía (hasta 6, quedan en el pedido y salen por mail) <input type="file" data-r="pdf" accept=".pdf,application/pdf" multiple></label>
       <button class="b p" data-resultado="${p.id}">Guardar resultado</button></div></div>`:''}
+    ${['emitida','frenada'].includes(p.estado)?`<div class="row" style="margin-top:6px;align-items:flex-end">
+      <label class="f">Agregar PDF de la guía (hasta 6, quedan en el pedido y salen por mail) <input type="file" data-pdfnuevo="${p.id}" accept=".pdf,application/pdf" multiple></label>
+      <button class="b s" data-adjuntar="${p.id}">Agregar PDF</button></div>`:''}
+    ${['pendiente','en_carga'].includes(p.estado) && (G_ARCA.puedo || G_ARCA.ult[p.id])?`<div class="row" style="margin-top:6px;align-items:center">
+      ${G_ARCA.puedo?`<button class="b s" data-arca="${p.id}">Abrir ARCA en la PC</button>`:''}
+      <span class="garca" data-arcalin="${p.id}">${esc(arcaTexto(G_ARCA.ult[p.id]))}</span></div>`:''}
   </div>`).join('') : '<div class="card muted">No hay pedidos con ese filtro.</div>';
 }
 $('gFiltro').onchange=cargarPedidos;
@@ -345,6 +354,66 @@ async function cambiarEstado(id, desde, cambios, okTxt){
   if(error) throw new Error(error.message);
   if(!data?.length) toast('El pedido ya había cambiado de estado; actualicé la lista',4000); else toast(okTxt);
   await cargarPedidos();
+  return !!data?.length;
+}
+
+// ---------- PDF de la guía: se suben al depósito guias-pdf y guias_adjuntar los agrega al pedido y pide el mail ----------
+function controlarPdf(fs){
+  if(fs.length>6) throw new Error('Se pueden agregar hasta 6 PDF por vez.');
+  if(new Set(fs.map(f=>f.name)).size!==fs.length) throw new Error('Hay dos PDF con el mismo nombre.');
+  fs.forEach(f=>{ if(!/\.pdf$/i.test(f.name)) throw new Error(`"${f.name}" no es un PDF.`);
+    if(f.size>10*1024*1024) throw new Error(`"${f.name}" pesa más de 10 MB.`); });
+}
+async function subirPdf(id, fs, antes){
+  const sub=[];
+  for(let i=0;i<fs.length;i++){ const f=fs[i];
+    const limpio=f.name.normalize('NFD').replace(/[^\w.-]+/g,'_');
+    const ruta=`${id}/${Date.now()}-${i}-${limpio}`;
+    const {error}=await sb.storage.from('guias-pdf').upload(ruta,f,{contentType:'application/pdf'});
+    if(error) throw new Error(`${antes}no se subió "${f.name}": ${error.message}`);
+    sub.push({nombre:f.name,ruta});
+  }
+  const {error}=await sb.rpc('guias_adjuntar',{p_id:id,p_pdfs:sub});
+  if(error) throw new Error(`${antes}los PDF no se agregaron al pedido: ${error.message}`);
+}
+
+// ---------- Abrir ARCA en la PC: el botón lo ve solo quien está autorizado; lo atiende el programa de la PC ----------
+let G_ARCA={puedo:false, ult:{}};
+async function arcaLeer(ids){
+  G_ARCA={puedo:false, ult:{}};
+  try{
+    const p=await sb.rpc('guias_arca_puedo'); if(p.error) return;   // sin el patch SQL no hay botón
+    G_ARCA.puedo=p.data===true;
+    if(!ids.length) return;
+    const q=await sb.from('guias_arca_pedidos').select('*').in('pedido_id',ids).order('id',{ascending:false});
+    if(q.error) return;
+    q.data.forEach(r=>{ if(!G_ARCA.ult[r.pedido_id]) G_ARCA.ult[r.pedido_id]=r; });
+  }catch(e){}
+}
+function arcaTexto(r){
+  if(!r) return '';
+  const h=fmtTs(r.atendido_en||r.pedido_en);
+  if(r.estado==='abierto') return `ARCA abierto en la PC · ${h}`;
+  if(r.estado==='fallo') return `No se pudo abrir ARCA en la PC · ${h}`+(r.detalle?` · ${r.detalle}`:'');
+  if(r.estado==='abriendo') return 'La PC está abriendo ARCA…';
+  return 'Aviso enviado a la PC, esperando que lo tome…';
+}
+async function abrirArca(id, b){
+  const lin=()=>document.querySelector(`[data-arcalin="${id}"]`);
+  const poner=r=>{ G_ARCA.ult[id]=r; const l=lin(); if(l) l.textContent=arcaTexto(r); };
+  b.disabled=true;
+  try{
+    const res=await sb.rpc('guias_abrir_arca',{p_id:id});
+    if(res.error) throw new Error(res.error.message);
+    let r=res.data; poner(r);
+    for(let i=0;i<40 && ['pendiente','abriendo'].includes(r.estado);i++){
+      await new Promise(s=>setTimeout(s,3000));
+      if(!lin()) return;
+      const q=await sb.from('guias_arca_pedidos').select('*').eq('id',r.id).maybeSingle();
+      if(q.data){ r=q.data; poner(r); }
+    }
+    if(r.estado==='pendiente'){ const l=lin(); if(l) l.textContent='La PC no respondió. Fijate que esté prendida y con el programa de guías activo.'; }
+  }finally{ const bb=document.querySelector(`[data-arca="${id}"]`); if(bb) bb.disabled=false; }
 }
 $('gLista').onclick = async e=>{
   const b=e.target.closest('button'); if(!b) return;
@@ -362,7 +431,15 @@ $('gLista').onclick = async e=>{
       const rech=lineas(v('caravanas_rechazadas'));
       const p=G.pedidos.find(x=>x.id===id), ajenas=rech.filter(c=>!(p?.caravanas||[]).includes(c.toUpperCase()));
       if(ajenas.length) throw new Error('Estas caravanas no están en el pedido: '+ajenas.join(', '));
-      await cambiarEstado(id,'en_carga',{estado:est,predespacho:v('predespacho')||null,dte:v('dte')||null,guia_provincial:v('guia_provincial')||null,nota_resultado:v('nota_resultado')||null,caravanas_rechazadas:rech,resultado_por:USER,resultado_en:ahora},`Pedido #${id}: ${G_EST[est].toLowerCase()}`); }
+      const fs=[...box.querySelector('[data-r="pdf"]').files]; controlarPdf(fs);
+      b.disabled=true;
+      const ok=await cambiarEstado(id,'en_carga',{estado:est,predespacho:v('predespacho')||null,dte:v('dte')||null,guia_provincial:v('guia_provincial')||null,nota_resultado:v('nota_resultado')||null,caravanas_rechazadas:rech,resultado_por:USER,resultado_en:ahora},`Pedido #${id}: ${G_EST[est].toLowerCase()}`);
+      if(ok && fs.length){ await subirPdf(id,fs,'El resultado quedó guardado, pero '); toast(`Pedido #${id}: ${G_EST[est].toLowerCase()}, con ${fs.length} PDF (sale el mail)`,4000); await cargarPedidos(); } }
+    else if(b.dataset.adjuntar){ const id=+b.dataset.adjuntar, fs=[...document.querySelector(`[data-pdfnuevo="${id}"]`).files];
+      if(!fs.length) throw new Error('Elegí uno o más PDF');
+      controlarPdf(fs); b.disabled=true;
+      await subirPdf(id,fs,''); toast(`Pedido #${id}: ${fs.length} PDF agregado(s) (sale el mail)`,4000); await cargarPedidos(); }
+    else if(b.dataset.arca){ await abrirArca(+b.dataset.arca, b); }
     else if(b.dataset.corregir){ const id=+b.dataset.corregir, p=G.pedidos.find(x=>x.id===id);
       const nuevas=lineas(document.querySelector(`[data-corr="${id}"]`).value).map(c=>c.toUpperCase());
       const siguen=nuevas.filter(c=>p.caravanas_rechazadas.includes(c));
@@ -382,6 +459,6 @@ $('gLista').onclick = async e=>{
       const {data,error}=await sb.from('guias_pedidos').delete().eq('id',id).select('id');
       if(error) throw new Error(error.message);
       toast(data?.length?`Pedido #${id} eliminado`:'El pedido ya no estaba'); await cargarPedidos(); }
-  }catch(err){ toast(err.message,5000); }
+  }catch(err){ b.disabled=false; toast(err.message,5000); }
 };
 })();
