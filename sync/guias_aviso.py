@@ -4,10 +4,13 @@ guias_aviso.py — Caravanas Pecuaria
 Aviso en la PC (y en el celular) de los pedidos de guía del portal (pestaña Guías SIGSA, tabla guias_pedidos).
 
 Cada AVISO_SEG segundos (30):
-  1. Pedido nuevo (estado "pendiente"): suena, aparece un cartel arriba de todo con el resumen y llega un push al
-     celular (app ntfy). Botones del cartel:
-       - "Cargar con Claude": copia al portapapeles el pedido para Claude y abre SIEMPRE el mismo chat
-         del proyecto de Claude (AVISO_CLAUDE_URL), así no se llena de chats nuevos. Ahí se pega (Ctrl+V) y se manda: el skill sigsa-guias lo carga en el Chrome de esta PC.
+  1. Guía pedida (el pedido pasó a "pendiente" con "Pedir guía" en el portal; los borradores no avisan). En ese
+     momento la base ya le pidió a esta PC abrir ARCA/SIGSA (lo atiende el vigía). Suena, aparece un cartel arriba
+     de todo con la pregunta "¿Hago la guía #N?" y llega el mismo push al celular (app ntfy). Botones del cartel:
+       - "Sí, hacé la guía": copia al portapapeles el OK para Claude y abre SIEMPRE el mismo chat de guías
+         (AVISO_CLAUDE_URL), así no se llena de chats nuevos. Ahí se pega (Ctrl+V) y se manda: Claude la carga
+         con el skill sigsa-guias en el SIGSA que abrió el vigía y frena antes del pago.
+       - Si no se quiere hacer, "Más tarde" (o anular el pedido en el portal).
        - "Ver en el portal", "Copiar pedido", "Más tarde" (si sigue pendiente vuelve a avisar a los AVISO_RECORDAR_MIN).
   2. Resultado: cuando un pedido pasa a "emitida" o "frenada" (lo registra el skill o una persona en el portal),
      otro cartel + push con el DT-e, o con el motivo y las caravanas que no anduvieron.
@@ -26,7 +29,7 @@ Variables en sync\\.env:
                               AVISO_NTFY_TOPIC=no  para no mandar al celular.
 Opcionales:
   AVISO_SEG=30, AVISO_RECORDAR_MIN=20 (0 = no recordar), AVISO_SONIDO=1
-  AVISO_CLAUDE_URL            qué abre "Cargar con Claude" (por defecto el proyecto en claude.ai)
+  AVISO_CLAUDE_URL            qué abre "Sí, hacé la guía" (por defecto el chat de guías del proyecto en claude.ai)
   AVISO_GUIAS_DIR             carpeta de las guías (por defecto Documentos\\guias)
   AVISO_CERRAR_GUARDAR_SEG=120  (0 = no cerrar la ventana "Guardar como")
   AVISO_NTFY_SERVER=https://ntfy.sh
@@ -75,8 +78,8 @@ RECORDAR_MIN = int(os.environ.get("AVISO_RECORDAR_MIN", "20"))
 SONIDO = os.environ.get("AVISO_SONIDO", "1") != "0"
 PORTAL = "https://pecuariabulltrade.github.io/caravanas-pecuaria/"
 CLAUDE_URL = os.environ.get("AVISO_CLAUDE_URL", "").strip() or \
-    ("https://claude.ai/code/project/chan_01MTyvPSxKjr1Si3CZacMF5Q"
-     "?thread=cmsg_01MTyvPSxKjr1Si3CZacMF5QRYd2U2LKEGJHk5RRUidQZp")   # siempre el mismo chat del proyecto (no uno nuevo)
+    ("https://claude.ai/code/project/chan_01J2Rpn6u7hkcjpZ6EbESJoj"
+     "?thread=cmsg_01J2Rpn6u7hkcjpZ6EbESJoj34arWWwh7vm7xC9atg3Fyy")   # siempre el mismo chat de guías (no uno nuevo)
 GUIAS_DIR = Path(os.environ.get("AVISO_GUIAS_DIR", "").strip() or (Path.home() / "Documents" / "guias"))
 CERRAR_GUARDAR_SEG = int(os.environ.get("AVISO_CERRAR_GUARDAR_SEG", "120"))
 NTFY_SERVER = os.environ.get("AVISO_NTFY_SERVER", "https://ntfy.sh").rstrip("/")
@@ -239,9 +242,10 @@ def resumen_resultado(p):
 
 def texto_claude(p):
     """Lo que se pega en el chat del proyecto: el skill lee el resto del pedido desde el portal."""
-    return (f"Cargá en SIGSA el pedido de guía #{p['id']} del portal (skill sigsa-guias): "
+    return (f"Sí, hacé la guía #{p['id']} del portal (skill sigsa-guias): "
             f"{p.get('motivo')}, {_animales(p)}, {p.get('origen_nombre')} a {p.get('destino_nombre')}, "
-            f"carga {_fecha(p.get('fecha_carga'))}.")
+            f"carga {_fecha(p.get('fecha_carga'))}. SIGSA ya se abrió en el Chrome del vigía. "
+            "Frená antes del pago y esperá mi OK.")
 
 
 # ---------------------------------------------------------------- estado guardado
@@ -407,17 +411,18 @@ class Aviso:
         def claude():
             self.copiar(texto)
             webbrowser.open(CLAUDE_URL)
-            log.info("Pedido #%s: abierto el proyecto de Claude (texto en el portapapeles)", p["id"])
+            log.info("Pedido #%s: OK para hacer la guía, abierto el chat de Claude (texto en el portapapeles)", p["id"])
 
-        self._ventana(("p", p["id"]), f"Pedido de guía #{p['id']}", "Se pidió una guía", resumen(p)
-                      + "\n\n\"Cargar con Claude\" copia el pedido y abre el chat de guías: pegalo (Ctrl+V) y mandalo.",
-                      "#fff7e0", [("Cargar con Claude", claude, True),
+        self._ventana(("p", p["id"]), f"¿Hago la guía #{p['id']}?", f"¿Hago la guía #{p['id']}?", resumen(p)
+                      + "\n\nSIGSA se está abriendo en esta PC (Chrome del vigía)."
+                      + "\n\"Sí, hacé la guía\" copia el OK y abre el chat de guías: pegalo (Ctrl+V) y mandalo.",
+                      "#fff7e0", [("Sí, hacé la guía", claude, True),
                                   ("Ver en el portal", lambda: webbrowser.open(PORTAL), False),
                                   ("Copiar pedido", lambda: self.copiar(texto), False)])
         if celular:
-            push(f"Pedido de guía #{p['id']}",
+            push(f"¿Hago la guía #{p['id']}?",
                  f"{p.get('motivo')} · {_animales(p)} · carga {_fecha(p.get('fecha_carga'))}. "
-                 "Tocá para abrir el chat de guías en Claude.")
+                 "SIGSA se está abriendo en la PC. Tocá para contestarle a Claude en el chat de guías.")
 
     def cartel_resultado(self, p):
         ok = p["estado"] == "emitida"
