@@ -14,7 +14,7 @@ const G_TIPOS = {
 const G_AUTOMATIZADOS = ['EST-FRI|Faena (4)','EST-FRI|Faena UE - NO HILTON (208)'];
 const G_TRANSPORTES = ['Camión','Acoplado','Semi remolque','Camioneta','Trailer','Furgón','Playos','Embarcación','Avión'];
 const G_CATS = ['Vaca','Ternero','Ternera','Vaquillona','Novillo','Novillito','Toro','Torito/MEJ'];
-const G_EST = {pendiente:'Pendiente', en_carga:'En carga', emitida:'Emitida', frenada:'Frenada', anulada:'Anulada'};
+const G_EST = {borrador:'Borrador (falta pedir la guía)', pendiente:'Pendiente', en_carga:'En carga', emitida:'Emitida', frenada:'Frenada', anulada:'Anulada'};
 const RENSPA_RE = /^\d{2}\.\d{3}\.\d\.\d{5}\/[0-9A-Z]{2}$/;   // los 2 últimos pueden ser letras
 const esUE = m => (m||'').includes('UE');
 const esFaenaConsumo = m => m === 'Faena (4)';
@@ -23,10 +23,10 @@ const G = { pedidos:[], renspa:[], destinos:[], consig:[], vista:'pedidos' };
 // ---------- estilos (solo clases g-*, no pisan las del portal) ----------
 document.head.insertAdjacentHTML('beforeend', `<style>
 .gtag{display:inline-block;padding:2px 9px;border-radius:10px;font-size:12px;font-weight:700}
-.gtag.pendiente{background:var(--blue-l);color:var(--blue)}.gtag.en_carga{background:var(--amber-l);color:var(--amber)}
+.gtag.borrador{background:var(--grey-l);color:var(--ink)}.gtag.pendiente{background:var(--blue-l);color:var(--blue)}.gtag.en_carga{background:var(--amber-l);color:var(--amber)}
 .gtag.emitida{background:var(--green-l);color:var(--green)}.gtag.frenada{background:var(--red-l);color:var(--red)}
 .gtag.anulada{background:var(--grey-l);color:var(--grey)}
-.gped{border-left:6px solid var(--line)}.gped.pendiente{border-left-color:var(--blue)}.gped.en_carga{border-left-color:var(--amber)}
+.gped{border-left:6px solid var(--line)}.gped.borrador{border-left-style:dashed}.gped.pendiente{border-left-color:var(--blue)}.gped.en_carga{border-left-color:var(--amber)}
 .gped.emitida{border-left-color:var(--green)}.gped.frenada{border-left-color:var(--red)}.gped.anulada{border-left-color:var(--grey);opacity:.8}
 .gdl{display:grid;grid-template-columns:190px 1fr;gap:3px 12px;margin:8px 0;font-size:13px}.gdl dt{color:var(--grey)}.gdl dd{margin:0;white-space:pre-wrap;word-break:break-word}
 .gsub{display:flex;gap:6px;margin-bottom:12px}.gsub button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -266,10 +266,11 @@ $('gGuardar').onclick = async ()=>{
   const err=validarPedido(p);
   if(err.length){ $('gMsg').innerHTML=`<div class="msg err">${err.map(esc).join('<br>')}</div>`; return; }
   $('gGuardar').disabled=true;
-  const {data,error}=await sb.from('guias_pedidos').insert({...p, creado_por:USER}).select('id').single();
+  const {data,error}=await sb.from('guias_pedidos').insert({...p, estado:'borrador', creado_por:USER}).select('id').single();
   $('gGuardar').disabled=false;
   if(error) return msg('gMsg','err','No se pudo guardar: '+error.message);
-  msg('gMsg','ok',`Pedido #${data.id} guardado (pendiente).`);
+  $('gMsg').innerHTML=`<div class="msg ok">Pedido #${data.id} guardado como borrador. Cuando esté listo tocá <b>Pedir guía</b>: se abre SIGSA en la PC y te llega el aviso para hacer la guía.
+    <button class="b p s" data-gpedir="${data.id}" style="margin-left:8px">Pedir guía #${data.id}</button></div>`;
   $('gCaravanas').value=$('gPrecintos').value=$('gObs').value=$('gOnccaUsr').value=''; $('gFaenaUsr').checked=false; $('gAnimales').innerHTML=''; agregarCat();
   contarGuias(); toast(`Pedido #${data.id} guardado`);
 };
@@ -314,6 +315,7 @@ function pintarPedidos(){
       ${dd('Nota del resultado', p.nota_resultado)}
       ${p.cuit_sigsa?dd('CUIT con que se emitió', p.cuit_sigsa):''}
       <dt>PDF (${(p.archivos||[]).length})</dt><dd>${(p.archivos||[]).length?`<span class="garch">${p.archivos.map((a,i)=>`<button class="b s" data-pdf="${p.id}" data-i="${i}">Descargar ${esc(a.nombre)}</button>`).join('')}</span>`:'—'}</dd>
+      ${p.pedido_por?dd('Guía pedida por', `${p.pedido_por} el ${fmtTs(p.pedido_en)}`):''}
       ${p.tomado_por?dd('Tomado por', `${p.tomado_por} el ${fmtTs(p.tomado_en)}`):''}
       ${p.resultado_por?dd('Resultado cargado por', `${p.resultado_por} el ${fmtTs(p.resultado_en)}`):''}
       ${p.anulado_por?dd('Anulado por', `${p.anulado_por} el ${fmtTs(p.anulado_en)}`):''}
@@ -324,6 +326,7 @@ function pintarPedidos(){
         <textarea data-corr="${p.id}" style="width:100%;min-height:120px;font-family:ui-monospace,Consolas,monospace">${esc((p.caravanas||[]).filter(c=>!p.caravanas_rechazadas.includes(c)).join('\n'))}</textarea></label>
       <button class="b p" data-corregir="${p.id}">Guardar caravanas y volver a pendiente</button>`:''}</div>`:''}
     <div class="row">
+      ${p.estado==='borrador'?`<button class="b p" data-gpedir="${p.id}">Pedir guía</button><button class="b d" data-anular="${p.id}">Anular</button>`:''}
       ${p.estado==='pendiente'?`<button class="b p" data-tomar="${p.id}">Tomar pedido</button><button class="b d" data-anular="${p.id}">Anular</button>`:''}
       <button class="b d s" data-eliminar="${p.id}" style="margin-left:auto">Eliminar pedido</button>
     </div>
@@ -399,22 +402,42 @@ function arcaTexto(r){
   return 'Aviso enviado a la PC, esperando que lo tome…';
 }
 async function abrirArca(id, b){
-  const lin=()=>document.querySelector(`[data-arcalin="${id}"]`);
-  const poner=r=>{ G_ARCA.ult[id]=r; const l=lin(); if(l) l.textContent=arcaTexto(r); };
   b.disabled=true;
   try{
     const res=await sb.rpc('guias_abrir_arca',{p_id:id});
     if(res.error) throw new Error(res.error.message);
-    let r=res.data; poner(r);
-    for(let i=0;i<40 && ['pendiente','abriendo'].includes(r.estado);i++){
-      await new Promise(s=>setTimeout(s,3000));
-      if(!lin()) return;
-      const q=await sb.from('guias_arca_pedidos').select('*').eq('id',r.id).maybeSingle();
-      if(q.data){ r=q.data; poner(r); }
-    }
-    if(r.estado==='pendiente'){ const l=lin(); if(l) l.textContent='La PC no respondió. Fijate que esté prendida y con el programa de guías activo.'; }
+    await seguirArca(id, res.data);
   }finally{ const bb=document.querySelector(`[data-arca="${id}"]`); if(bb) bb.disabled=false; }
 }
+// Sigue el pedido de abrir ARCA hasta que la PC lo atiende (o 2 minutos)
+async function seguirArca(id, r){
+  const lin=()=>document.querySelector(`[data-arcalin="${id}"]`);
+  const poner=r=>{ G_ARCA.ult[id]=r; const l=lin(); if(l) l.textContent=arcaTexto(r); };
+  poner(r);
+  for(let i=0;i<40 && ['pendiente','abriendo'].includes(r.estado);i++){
+    await new Promise(s=>setTimeout(s,3000));
+    if(!lin()) return;
+    const q=await sb.from('guias_arca_pedidos').select('*').eq('id',r.id).maybeSingle();
+    if(q.data){ r=q.data; poner(r); }
+  }
+  if(r.estado==='pendiente'){ const l=lin(); if(l) l.textContent='La PC no respondió. Fijate que esté prendida y con el programa de guías activo.'; }
+}
+// "Pedir guía": borrador -> pendiente y, en el mismo paso, la PC abre ARCA/SIGSA (función guias_pedir)
+async function pedirGuia(id, b){
+  b.disabled=true;
+  const res=await sb.rpc('guias_pedir',{p_id:id});
+  if(res.error){ b.disabled=false; throw new Error(res.error.message.includes('guias_pedir')?'Falta correr el patch SQL del 14/12 (patch_2026-12-14_guias_pedir.sql)':res.error.message); }
+  const arca=res.data?.arca;
+  toast(arca?`Guía #${id} pedida: se abre SIGSA en la PC y llega el aviso`:`Guía #${id} pedida. ${res.data?.arca_motivo||''}`,5000);
+  if($('gMsg').querySelector(`[data-gpedir="${id}"]`)) $('gMsg').innerHTML=`<div class="msg ok">Guía #${id} pedida.</div>`;
+  await cargarPedidos();
+  if(arca) await seguirArca(id, arca);
+}
+// Botón "Pedir guía #N" que aparece al guardar el pedido
+$('gMsg').onclick = async e=>{
+  const b=e.target.closest('button[data-gpedir]'); if(!b) return;
+  try{ await pedirGuia(+b.dataset.gpedir, b); }catch(err){ b.disabled=false; toast(err.message,5000); }
+};
 $('gLista').onclick = async e=>{
   const b=e.target.closest('button'); if(!b) return;
   const ahora=new Date().toISOString();
@@ -423,7 +446,8 @@ $('gLista').onclick = async e=>{
       await cambiarEstado(id,'pendiente',{estado:'en_carga',tomado_por:USER,tomado_en:ahora},`Pedido #${id} en carga`); }
     else if(b.dataset.anular){ const id=+b.dataset.anular;
       if(!b.dataset.confirmado){ b.dataset.confirmado='1'; b.textContent=`Confirmar anulación del pedido #${id}`; return; }
-      await cambiarEstado(id,'pendiente',{estado:'anulada',anulado_por:USER,anulado_en:ahora},`Pedido #${id} anulado`); }
+      const desde=G.pedidos.find(x=>x.id===id)?.estado||'pendiente';
+      await cambiarEstado(id,desde,{estado:'anulada',anulado_por:USER,anulado_en:ahora},`Pedido #${id} anulado`); }
     else if(b.dataset.resultado){ const id=+b.dataset.resultado, box=b.closest('.gres'), v=k=>box.querySelector(`[data-r="${k}"]`).value.trim();
       const est=v('estado');
       if(est==='emitida' && !v('dte')) throw new Error('Para marcar la guía como emitida cargá el N° de DT-e');
@@ -440,6 +464,7 @@ $('gLista').onclick = async e=>{
       controlarPdf(fs); b.disabled=true;
       await subirPdf(id,fs,''); toast(`Pedido #${id}: ${fs.length} PDF agregado(s) (sale el mail)`,4000); await cargarPedidos(); }
     else if(b.dataset.arca){ await abrirArca(+b.dataset.arca, b); }
+    else if(b.dataset.gpedir){ await pedirGuia(+b.dataset.gpedir, b); }
     else if(b.dataset.corregir){ const id=+b.dataset.corregir, p=G.pedidos.find(x=>x.id===id);
       const nuevas=lineas(document.querySelector(`[data-corr="${id}"]`).value).map(c=>c.toUpperCase());
       const siguen=nuevas.filter(c=>p.caravanas_rechazadas.includes(c));
