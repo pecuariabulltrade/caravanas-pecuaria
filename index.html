@@ -870,12 +870,30 @@ $('eBaja').onclick=()=>{
 };
 function panelBaja(nums, o){
   panel(`<h3>Dar de baja ${nums.length} caravanas</h3><p class="muted">${o.nota||''}</p>
+    <div class="row" style="gap:14px;margin-bottom:8px"><label><input type="radio" name="pModo" value="nuevo" checked> Egreso nuevo</label> <label><input type="radio" name="pModo" value="existe"> Agregar a un egreso ya armado</label></div>
+    <div id="pExisteBox" class="hidden"><label class="f">Egreso ya armado <select id="pEgr" style="max-width:100%"><option value="">Cargando…</option></select></label><br></div>
     <label class="f">DTE de egreso <input id="pDte"></label><br>
     <label class="f">Fecha de baja <input type="date" id="pFecha" value="${o.fecha}"></label><br>
     <label class="f">Destino <input id="pDest" value="${esc(o.destino)}"></label><br>
     <label class="f">Observación <input id="pObs"></label><br>
     <div id="pMsg"></div><button class="b d" id="pOk">Confirmar baja</button> <button class="b" onclick="cerrarPanel()">Cancelar</button>`);
+  let egrs=null; const fechaIni=o.fecha, destIni=o.destino||'';
+  const bloquear=b=>['pDte','pFecha','pDest'].forEach(id=>{ $(id).readOnly=b; $(id).style.background=b?'#f1f1f1':''; });
+  const elegirEgr=()=>{ const g=egrs?.[$('pEgr').value]; if(!g){ $('pDte').value=''; return; }
+    $('pDte').value=g.dte; $('pFecha').value=g.fecha_hasta||fechaIni; $('pDest').value=g.origen_destino||''; msg('pMsg','ok',`Se suman a ${g.dte}: ya tiene ${g.caravanas} caravanas (${g.propietarios||'—'}). Quedarán con el mismo DTE, fecha y destino.`); };
+  $('side').querySelectorAll('input[name=pModo]').forEach(r=>r.onchange=async ()=>{
+    const existe=$('side').querySelector('input[name=pModo]:checked').value==='existe';
+    $('pExisteBox').classList.toggle('hidden',!existe); bloquear(existe); $('pMsg').innerHTML='';
+    if(!existe){ $('pDte').value=''; $('pFecha').value=fechaIni; $('pDest').value=destIni; return; }
+    if(!egrs){ try{ const d=new Date(); d.setDate(d.getDate()-120);
+        egrs=(await all(sb.from('v_movimientos_dte').select('*').eq('establecimiento',EST).eq('tipo','baja').neq('dte','').gte('fecha_hasta',d.toISOString().slice(0,10)).order('fecha_hasta',{ascending:false})));
+        $('pEgr').innerHTML='<option value="">— Elegí el egreso —</option>'+egrs.map((g,i)=>`<option value="${i}">${esc(g.dte)} · ${fmtF(g.fecha_hasta)} · ${g.caravanas} cab. · ${esc(g.propietarios||'')} → ${esc(g.origen_destino||'')}</option>`).join('');
+        if(!egrs.length) $('pEgr').innerHTML='<option value="">No hay egresos en los últimos 120 días</option>';
+      }catch(e){ return msg('pMsg','err',e.message); } }
+    elegirEgr(); });
+  $('pEgr').onchange=elegirEgr;
   $('pOk').onclick = async ()=>{
+    if($('side').querySelector('input[name=pModo]:checked').value==='existe'&&!$('pEgr').value) return msg('pMsg','err','Elegí el egreso al que se suman');
     const dte=$('pDte').value.trim(); if(!dte) return msg('pMsg','err','El DTE de egreso es obligatorio');
     if(!$('pDest').value.trim()) return msg('pMsg','err','El destino es obligatorio');
     $('pOk').disabled=true;
