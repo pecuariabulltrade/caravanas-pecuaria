@@ -1066,8 +1066,8 @@ const confirmarAltaManual = async (conDdjj)=>{
 $('aConf').onclick=()=>confirmarAltaManual(false); $('aConfDdjj').onclick=()=>confirmarAltaManual(true);
 async function cargarCompras(){
   const {data} = await sb.from('compras_caravanas').select('*').order('fecha',{ascending:false});
-  const {data:v} = await sb.from('caravanas').select('compra_id').eq('estado','virgen');
-  const disp={}; (v||[]).forEach(x=>disp[x.compra_id]=(disp[x.compra_id]||0)+1);
+  const v = await all(sb.from('caravanas').select('compra_id').eq('estado','virgen').order('numero')); // paginado: Supabase devuelve máx. 1000 filas por consulta
+  const disp={}; v.forEach(x=>disp[x.compra_id]=(disp[x.compra_id]||0)+1);
   $('vCompra').innerHTML='<option value="">Primeras disponibles</option>'+(data||[]).filter(c=>disp[c.id]).map(c=>`<option value="${c.id}">${fmtF(c.fecha)} ${c.numero_desde}→${c.numero_hasta} (${disp[c.id]} disp.)</option>`).join('');
   $('vInfo').textContent=`${Object.values(disp).reduce((a,b)=>a+b,0)} vírgenes disponibles`;
   $('comprasTabla').innerHTML=`<table><tr><th>Fecha</th><th>Proveedor</th><th>Desde</th><th>Hasta</th><th>Cantidad</th><th>Disponibles</th><th>Comprobante</th></tr>`+(data||[]).map(c=>`<tr><td>${fmtF(c.fecha)}</td><td>${esc(c.proveedor||'')}</td><td class="mono">${c.numero_desde}</td><td class="mono">${c.numero_hasta}</td><td>${c.cantidad}</td><td>${disp[c.id]||0}</td><td>${esc(c.comprobante||'')}</td></tr>`).join('')+'</table>';
